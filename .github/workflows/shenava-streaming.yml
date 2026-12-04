@@ -1,0 +1,32 @@
+name: Download Shenava Streaming INT8
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download model
+        run: |
+          set -e
+          BASE="https://huggingface.co/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-streaming-int8-2026-06-26/resolve/main"
+
+          for f in model.int8.onnx tokens.txt README.md test.py; do
+            curl -fL --retry 3 -o "$f" "$BASE/$f"
+          done
+
+          sha256sum model.int8.onnx tokens.txt > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create shenava-streaming-int8 \
+            model.int8.onnx tokens.txt README.md test.py SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Shenava Streaming INT8" \
+            --notes "Source: https://huggingface.co/mah92/sherpa-onnx-nemo-ctc-fa-shenava-koochik-v1.0-streaming-int8-2026-06-26"

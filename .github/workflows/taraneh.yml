@@ -1,0 +1,57 @@
+name: Build Taraneh Persian Q8
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Prepare tools
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install "transformers==4.48.3" huggingface_hub numpy safetensors
+
+          git clone --depth 1 --branch v1.7.4 https://github.com/ggml-org/whisper.cpp
+          git clone --depth 1 https://github.com/openai/whisper
+
+      - name: Download model
+        run: |
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+          snapshot_download(
+              repo_id="areffarhadi/Taraneh-WBase",
+              local_dir="model"
+          )
+          PY
+
+      - name: Convert and quantize
+        run: |
+          python whisper.cpp/models/convert-h5-to-ggml.py model whisper .
+
+          cmake -S whisper.cpp -B whisper.cpp/build
+          cmake --build whisper.cpp/build -j 2
+
+          whisper.cpp/build/bin/whisper-quantize \
+            ggml-model.bin taraneh-base-q8.bin q8_0
+
+          sha256sum taraneh-base-q8.bin > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create taraneh-base-q8 \
+            taraneh-base-q8.bin SHA256SUMS model/README.md \
+            whisper/LICENSE \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Taraneh Persian Base Q8" \
+            --notes "Source: https://huggingface.co/areffarhadi/Taraneh-WBase"

@@ -1,0 +1,41 @@
+name: Download NVIDIA Persian FastConformer INT8
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download model
+        run: |
+          pip install huggingface_hub
+
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+
+          snapshot_download(
+              repo_id="OpenVoiceOS/nvidia-fa-fastconformer-hybrid-large-onnx",
+              local_dir="model",
+              ignore_patterns=["model.onnx", "*.nemo"]
+          )
+          PY
+
+          tar --exclude='./.cache' -C model \
+            -czf nvidia-persian-int8.tar.gz .
+
+          sha256sum nvidia-persian-int8.tar.gz > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create nvidia-persian-int8 \
+            nvidia-persian-int8.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "NVIDIA Persian FastConformer INT8" \
+            --notes "NVIDIA / OpenVoiceOS - CC BY 4.0"

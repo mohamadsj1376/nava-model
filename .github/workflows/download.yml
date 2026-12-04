@@ -1,0 +1,19 @@
+name: Download Nava FP16
+on: workflow_dispatch
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download model
+        run: |
+          curl -fL --retry 3 -o ggml-nava.bin https://huggingface.co/Nimruz/Nava-ggml/resolve/main/ggml-nava.bin
+          echo "5defb41c737ac0f9a1ef670aef83070039bfc94d15959030af5058056c28a719  ggml-nava.bin" | sha256sum -c -
+      - name: Publish model
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create nava-fp16 ggml-nava.bin --repo "$GITHUB_REPOSITORY" --title "Nava FP16" --notes "Model source: https://huggingface.co/Nimruz/Nava-ggml"

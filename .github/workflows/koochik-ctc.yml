@@ -1,0 +1,85 @@
+name: Koochik CTC INT8
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          pip install huggingface_hub onnx onnxruntime
+
+      - name: Download official CTC
+        run: |
+          python - <<'PY'
+          from huggingface_hub import HfApi, snapshot_download
+
+          repo = "Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx"
+          info = HfApi().model_info(repo)
+
+          assert info.card_data.license == "apache-2.0", "Check license"
+
+          snapshot_download(
+              repo_id=repo,
+              revision=info.sha,
+              local_dir="model",
+              allow_patterns=[
+                  "model.onnx",
+                  "tokens.txt",
+                  "README.md",
+                  "LICENSE",
+                  "persian_itn.py"
+              ]
+          )
+          PY
+
+      - name: Quantize INT8
+        run: |
+          python - <<'PY'
+          import onnx
+          from onnxruntime.quantization import quantize_dynamic, QuantType
+
+          quantize_dynamic(
+              "model/model.onnx",
+              "model/model.int8.onnx",
+              weight_type=QuantType.QInt8,
+              op_types_to_quantize=["MatMul", "Gemm"]
+          )
+
+          src = onnx.load("model/model.onnx")
+          dst = onnx.load("model/model.int8.onnx")
+
+          del dst.metadata_props[:]
+          dst.metadata_props.extend(src.metadata_props)
+
+          onnx.save(dst, "model/model.int8.onnx")
+          onnx.checker.check_model(dst)
+          PY
+
+      - name: Package
+        run: |
+          cd model
+          sha256sum model.int8.onnx tokens.txt > SHA256SUMS
+          ls -lh
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create koochik-ctc-int8 \
+            model/model.int8.onnx \
+            model/tokens.txt \
+            model/README.md \
+            model/SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Shenava Koochik CTC INT8"

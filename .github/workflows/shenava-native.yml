@@ -1,0 +1,44 @@
+name: Download Shenava Native INT4
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download model
+        run: |
+          pip install huggingface_hub
+
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+
+          snapshot_download(
+              repo_id="Reza2kn/Shenava-Koochik-v1.0-tract-streaming",
+              local_dir="model",
+              ignore_patterns=["model.onnx", "model.int8.onnx"]
+          )
+          PY
+
+          test -s model/model.int4.onnx
+          test -s model/tokens.txt
+
+          tar --exclude='./.cache' -C model \
+            -czf shenava-native-int4.tar.gz .
+
+          sha256sum shenava-native-int4.tar.gz > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create shenava-native-int4 \
+            shenava-native-int4.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Shenava Native Streaming INT4" \
+            --notes "Source: Reza2kn/Shenava-Koochik-v1.0-tract-streaming; Apache-2.0"

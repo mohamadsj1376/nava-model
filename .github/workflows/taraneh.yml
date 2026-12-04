@@ -40,7 +40,7 @@ jobs:
           cmake -S whisper.cpp -B whisper.cpp/build
           cmake --build whisper.cpp/build -j 2
 
-          whisper.cpp/build/bin/whisper-quantize \
+          whisper.cpp/build/bin/quantize \
             ggml-model.bin taraneh-base-q8.bin q8_0
 
           sha256sum taraneh-base-q8.bin > SHA256SUMS

@@ -1,0 +1,32 @@
+name: Download Shenava Koochik v1.5
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download model
+        run: |
+          set -e
+          BASE="https://huggingface.co/Reza2kn/Shenava-Koochik-v1.5-RNNT-sherpa-onnx/resolve/main"
+
+          for f in encoder.int8.onnx decoder.int8.onnx joiner.int8.onnx tokens.txt README.md; do
+            curl -fL --retry 3 -o "$f" "$BASE/$f"
+          done
+
+          sha256sum *.onnx tokens.txt > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create shenava-koochik-v15 \
+            *.onnx tokens.txt README.md SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Shenava Koochik v1.5 INT8" \
+            --notes "Source and attribution: https://huggingface.co/Reza2kn/Shenava-Koochik-v1.5-RNNT-sherpa-onnx"

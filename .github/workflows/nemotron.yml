@@ -1,0 +1,43 @@
+name: Download Nemotron Farsi
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and split model
+        run: |
+          set -e
+          REPO=mehdi-hf/nemotron-asr-streaming-farsi
+          FILE=nemotron-asr-streaming-farsi.nemo
+
+          REV=$(curl -fsSL "https://huggingface.co/api/models/$REPO" | jq -er '.sha')
+          URL="https://huggingface.co/$REPO/resolve/$REV"
+
+          curl -fL --retry 3 -o "$FILE" "$URL/$FILE"
+
+          HASH=$(curl -fsSL "https://huggingface.co/api/models/$REPO/tree/$REV" | jq -er --arg f "$FILE" '.[] | select(.path==$f) | .lfs.oid')
+
+          echo "$HASH  $FILE" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+
+          for f in LICENSE NOTICE README.md; do
+            curl -fL --retry 3 -o "$f" "$URL/$f"
+          done
+
+          split -b 1000M -d -a 2 "$FILE" nemotron.part-
+
+      - name: Publish model
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create nemotron-farsi-nemo \
+            nemotron.part-* SHA256SUMS LICENSE NOTICE README.md \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Nemotron Farsi NeMo" \
+            --notes "Source: https://huggingface.co/mehdi-hf/nemotron-asr-streaming-farsi"

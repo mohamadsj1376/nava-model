@@ -1,0 +1,33 @@
+name: Download Vosk Persian
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download model
+        run: |
+          set -e
+          FILE="vosk-model-small-fa-0.42.zip"
+
+          curl -fL --retry 3 -o "$FILE" \
+            "https://alphacephei.com/vosk/models/$FILE"
+
+          unzip -tq "$FILE"
+          sha256sum "$FILE" > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create vosk-persian-small \
+            vosk-model-small-fa-0.42.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Vosk Persian Small 0.42" \
+            --notes "Official Vosk Persian model - Apache 2.0"

@@ -1,0 +1,37 @@
+name: Koochik CTC FP32
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download original FP32
+        run: |
+          BASE="https://huggingface.co/Reza2kn/Shenava-Koochik-v1.0-sherpa-onnx/resolve/main"
+
+          for f in model.onnx tokens.txt README.md LICENSE; do
+            curl -fL --retry 3 "$BASE/$f" -o "$f"
+          done
+
+          echo "6a564b5541920ce1c37bbc91d22e4b3a6838648b9b327eb88997e8db1f90950d  model.onnx" | sha256sum -c -
+
+          sha256sum model.onnx tokens.txt README.md LICENSE > SHA256SUMS
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create koochik-ctc-fp32 \
+            model.onnx \
+            tokens.txt \
+            README.md \
+            LICENSE \
+            SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Shenava Koochik CTC FP32"

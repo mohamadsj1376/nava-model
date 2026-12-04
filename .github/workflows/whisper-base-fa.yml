@@ -1,0 +1,44 @@
+name: Download Whisper Base Persian
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download model
+        run: |
+          pip install huggingface_hub
+
+          python - <<'PY'
+          from huggingface_hub import snapshot_download
+
+          snapshot_download(
+              repo_id="armantee/whisper-base-persian-ggml",
+              local_dir="model",
+              allow_patterns=["*.bin", "README.md", "LICENSE*"]
+          )
+          PY
+
+          find model -name '*.bin' -print
+          test -n "$(find model -name '*.bin' -print -quit)"
+
+          tar --exclude='./.cache' -C model \
+            -czf whisper-base-persian.tar.gz .
+
+          sha256sum whisper-base-persian.tar.gz > SHA256SUMS
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create whisper-base-persian \
+            whisper-base-persian.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Whisper Base Persian" \
+            --notes "Source: armantee/whisper-base-persian-ggml; original: C1Tech/whisper_base_persian"

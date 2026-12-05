@@ -1,0 +1,295 @@
+name: Monshi Persian TTS Collection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: monshi-tts-collection-v1
+
+    steps:
+      - name: Prepare
+        run: |
+          pip install huggingface_hub
+
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "Monshi Persian TTS Collection" \
+            --notes "Persian TTS evaluation models"
+
+      - name: Download and publish models
+        run: |
+          python - <<'PY'
+          import os
+          import json
+          import shutil
+          import hashlib
+          import subprocess
+          import tempfile
+          from pathlib import Path
+          from huggingface_hub import HfApi, snapshot_download
+
+          MODELS = [
+              (
+                  "tiny-voca",
+                  "oddadmix/tiny-voca-persian",
+                  "apache-2.0",
+                  ["tiny-voca-persian.pt"]
+              ),
+              (
+                  "grainspeech",
+                  "mah92/GrainSpeech-FA_EN-16KHz-TTS-Model",
+                  "cc0-1.0",
+                  ["grainspeech-16k.onnx"]
+              ),
+              (
+                  "pocket-farsi-v1",
+                  "mehdi-hf/pocket-tts-farsi",
+                  "mit",
+                  ["model.safetensors"]
+              ),
+              (
+                  "moss-nano-persian",
+                  "nimaaaAI/MOSS-TTS-Nano-Persian",
+                  "apache-2.0",
+                  ["pytorch_model.bin"]
+              ),
+              (
+                  "chatterbox-expressive",
+                  "ramin-mahmoodi/Chatterbox-Persian-Expressive",
+                  "mit",
+                  ["t3_fa_commercial_mit.safetensors"]
+              ),
+              (
+                  "audio8-persian",
+                  "ArminRahimi/Audio8-TTS-Persian",
+                  "apache-2.0",
+                  ["model.safetensors", "codec.pth"]
+              ),
+              (
+                  "aava-persian",
+                  "KEYHAN-A/aava-tts-persian",
+                  "apache-2.0",
+                  ["adapter_model.safetensors"]
+              )
+          ]
+
+          COMMON = [
+              "README.md", "LICENSE*", "NOTICE*",
+              "*.json", "*.txt", "*.yaml", "*.yml",
+              "*.model", "*.py", "*.jinja", "*.tiktoken"
+          ]
+
+          api = HfApi()
+          tag = os.environ["TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          results = []
+          assets = []
+
+          def run(*args):
+              subprocess.run(args, check=True)
+
+          def publish(name, folder):
+              with tempfile.TemporaryDirectory() as work:
+                  work = Path(work)
+                  archive = work / f"{name}.tar"
+
+                  run(
+                      "tar", "-cf", str(archive),
+                      "-C", str(folder.parent), folder.name
+                  )
+
+                  prefix = work / f"{name}.tar.part-"
+
+                  run(
+                      "split", "-b", "1500M",
+                      "-d", "-a", "3",
+                      str(archive), str(prefix)
+                  )
+
+                  for part in sorted(work.glob("*.part-*")):
+                      with part.open("rb") as f:
+                          digest = hashlib.file_digest(
+                              f, "sha256"
+                          ).hexdigest()
+
+                      run(
+                          "gh", "release", "upload",
+                          tag, str(part), "--repo", repo
+                      )
+
+                      assets.append({
+                          "file": part.name,
+                          "bytes": part.stat().st_size,
+                          "sha256": digest
+                      })
+
+          for name, source, expected_license, weights in MODELS:
+              print(f"\n=== {name} ===", flush=True)
+
+              try:
+                  info = api.model_info(
+                      source, files_metadata=True
+                  )
+
+                  license_id = getattr(
+                      info.card_data, "license", None
+                  )
+
+                  if info.gated or info.private:
+                      raise RuntimeError("Restricted access")
+
+                  if license_id != expected_license:
+                      raise RuntimeError(
+                          f"License mismatch: {license_id}"
+                      )
+
+                  available = {
+                      x.rfilename for x in info.siblings
+                  }
+
+                  missing = set(weights) - available
+
+                  if missing:
+                      raise RuntimeError(
+                          f"Missing weights: {missing}"
+                      )
+
+                  with tempfile.TemporaryDirectory() as work:
+                      target = Path(work) / name
+
+                      snapshot_download(
+                          repo_id=source,
+                          revision=info.sha,
+                          local_dir=target,
+                          allow_patterns=COMMON + weights,
+                          ignore_patterns=[
+                              "samples/*", "tests/*",
+                              "logs/*", "*.wav", "*.mp3"
+                          ]
+                      )
+
+                      cache = target / ".cache"
+                      if cache.exists():
+                          shutil.rmtree(cache)
+
+                      (target / "SOURCE.json").write_text(
+                          json.dumps({
+                              "repository": source,
+                              "revision": info.sha,
+                              "license": license_id,
+                              "url":
+                                  "https://huggingface.co/"
+                                  + source
+                          }, indent=2)
+                      )
+
+                      publish(name, target)
+
+                  results.append({
+                      "model": name,
+                      "status": "OK",
+                      "source": source,
+                      "license": license_id,
+                      "revision": info.sha
+                  })
+
+              except Exception as e:
+                  results.append({
+                      "model": name,
+                      "status": "FAILED",
+                      "source": source,
+                      "error": str(e)
+                  })
+
+                  print(f"FAILED: {name}: {e}", flush=True)
+
+          # Mimic3 Persian female voice
+          try:
+              with tempfile.TemporaryDirectory() as work:
+                  target = Path(work) / "mimic3-haaniye"
+                  target.mkdir()
+
+                  url = (
+                      "https://github.com/k2-fsa/"
+                      "sherpa-onnx/releases/download/"
+                      "tts-models/"
+                      "vits-mimic3-fa-haaniye_low.tar.bz2"
+                  )
+
+                  run(
+                      "curl", "-fL", "--retry", "3",
+                      url, "-o", str(target / "model.tar.bz2")
+                  )
+
+                  run(
+                      "curl", "-fL", "--retry", "3",
+                      "https://raw.githubusercontent.com/"
+                      "MycroftAI/mimic3-voices/master/"
+                      "voices/fa/haaniye_low/LICENSE",
+                      "-o", str(target / "LICENSE")
+                  )
+
+                  (target / "SOURCE.txt").write_text(url)
+
+                  publish("mimic3-haaniye", target)
+
+              results.append({
+                  "model": "mimic3-haaniye",
+                  "status": "OK",
+                  "license": "CC0"
+              })
+
+          except Exception as e:
+              results.append({
+                  "model": "mimic3-haaniye",
+                  "status": "FAILED",
+                  "error": str(e)
+              })
+
+          Path("REPORT.json").write_text(
+              json.dumps(results, indent=2)
+          )
+
+          Path("ASSETS.json").write_text(
+              json.dumps(assets, indent=2)
+          )
+
+          Path("SHA256SUMS").write_text(
+              "".join(
+                  f"{a['sha256']}  {a['file']}\n"
+                  for a in assets
+              )
+          )
+
+          run(
+              "gh", "release", "upload", tag,
+              "REPORT.json", "ASSETS.json", "SHA256SUMS",
+              "--repo", repo
+          )
+
+          print(json.dumps(results, indent=2))
+
+          success = sum(
+              r["status"] == "OK" for r in results
+          )
+
+          if success == 0:
+              raise RuntimeError("No models downloaded")
+
+          print(f"SUCCESSFUL MODELS: {success}")
+          PY
+
+          gh release edit "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft=false

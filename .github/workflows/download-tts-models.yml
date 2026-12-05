@@ -1,0 +1,66 @@
+name: Download Monshi TTS Models
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download models
+        run: |
+          pip install huggingface_hub
+
+          python - <<'PY'
+          from huggingface_hub import snapshot_download, HfApi
+
+          models = [
+              (
+                  "Reza2kn/Gooya-RizehPizeh-v2",
+                  "models/gooya",
+                  ["*.onnx", "*.onnx.json", "README.md",
+                   "LICENSE*", "release-manifest.json"]
+              ),
+              (
+                  "alifthi/persian-TTS",
+                  "models/persian-vits",
+                  ["onnx/*", "config.json", "speakers.json",
+                   "README.md", "LICENSE*"]
+              )
+          ]
+
+          for repo, folder, patterns in models:
+              info = HfApi().model_info(repo)
+              print(repo, info.sha)
+
+              snapshot_download(
+                  repo_id=repo,
+                  revision=info.sha,
+                  local_dir=folder,
+                  allow_patterns=patterns
+              )
+          PY
+
+          test -s models/gooya/gooya-rizehpizeh-v2.onnx
+          test -s models/persian-vits/onnx/model.onnx
+
+          cd models
+          find . -type f -not -path '*/.cache/*' \
+            -exec sha256sum {} + > SHA256SUMS
+          cd ..
+
+          tar --exclude=.cache -czf monshi-tts-models.tar.gz models
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create monshi-tts-v1 \
+            monshi-tts-models.tar.gz \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Monshi TTS Models" \
+            --notes "Gooya MIT and Persian VITS CC BY 4.0. See included model cards."

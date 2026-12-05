@@ -1,0 +1,273 @@
+name: Persian TTS Collection
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 360
+
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      TAG: persian-tts-collection-${{ github.run_id }}
+
+    steps:
+      - name: Download Persian models
+        run: |
+          pip install huggingface_hub
+
+          gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft \
+            --title "Persian TTS Collection" \
+            --notes "Persian voice evaluation collection"
+
+          python - <<'PY'
+          import os
+          import json
+          import hashlib
+          import tempfile
+          import subprocess
+          import shutil
+          from pathlib import Path
+          from huggingface_hub import HfApi, snapshot_download
+
+          MODELS = [
+              "oddadmix/tiny-voca-persian",
+              "mah92/GrainSpeech-FA_EN-16KHz-TTS-Model",
+              "mah92/Zahra-FA_EN-16KHz-Matcha-TTS-Model",
+              "mah92/Zahra-FA_EN-22KHz-Matcha-TTS-Model",
+              "mah92/Khadijah-FA_EN-Matcha-TTS-Model",
+              "mah92/vocos-matcha-16khz",
+              "mehdi-hf/pocket-tts-farsi",
+              "mehdi-hf/pocket-tts-farsi-v2",
+              "Nimaone/pocket-tts-farsi-v2-onnx",
+              "mehdi-hf/cilla-mini",
+              "mehdi-hf/cilla-lite",
+              "zorost/nava-fa",
+              "karim23657/persian-tts-vits",
+              "Kamtera/persian-tts-female-vits",
+              "Kamtera/persian-tts-female-glow_tts",
+              "karim23657/persian-tts-female-GPTInformal-Persian-vits",
+              "ramin-mahmoodi/Chatterbox-Persian-Expressive",
+              "mazrba/Chatterbox-TTS-Persian-gguf",
+              "mah92/Chatterbox-FA-T3-Q4_K-GGUF",
+              "mehdi-hf/chatterbox-farsi",
+              "nimaaaAI/MOSS-TTS-Nano-Persian",
+              "ArminRahimi/Audio8-TTS-Persian",
+              "KiaBush/Persian-IPA-to-Speech-F5",
+              "MohammadJRanjbar/ParsVoice-XTTS",
+              "KEYHAN-A/aava-tts-persian",
+              "C1Tech/OmniVoice_Persian_TTS",
+              "paksaz/VoxCPM2-Persian"
+          ]
+
+          ALLOWED = {
+              "mit",
+              "apache-2.0",
+              "cc0-1.0",
+              "cc-by-4.0",
+              "bsd-3-clause",
+              "bsd-2-clause"
+          }
+
+          api = HfApi(token=False)
+          tag = os.environ["TAG"]
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          report = []
+          assets = []
+          used = 0
+          limit = 10 * 1024**3
+
+          def run(*args):
+              subprocess.run(args, check=True)
+
+          def include(name):
+              n = name.lower()
+              if n.endswith((
+                  ".log", ".ipynb", ".mp4"
+              )):
+                  return False
+
+              return not any(x in n for x in (
+                  "optimizer.pt",
+                  "scheduler.pt",
+                  "rng_state",
+                  "tensorboard/",
+                  "wandb/"
+              ))
+
+          for model in MODELS:
+              name = model.replace("/", "--")
+
+              result = {
+                  "model": model,
+                  "status": "FAILED"
+              }
+
+              print(f"\n=== {model} ===", flush=True)
+
+              try:
+                  info = api.model_info(
+                      model, files_metadata=True
+                  )
+
+                  lic = getattr(
+                      info.card_data, "license", None
+                  )
+
+                  result["license"] = lic
+                  result["revision"] = info.sha
+
+                  if info.private or info.gated:
+                      result["status"] = "ACCESS_REQUIRED"
+                      report.append(result)
+                      continue
+
+                  if lic not in ALLOWED:
+                      result["status"] = "SEPARATE_DOWNLOAD"
+                      report.append(result)
+                      continue
+
+                  files = [
+                      f for f in info.siblings
+                      if include(f.rfilename)
+                  ]
+
+                  if not files:
+                      raise RuntimeError("No files")
+
+                  if any(f.size is None for f in files):
+                      raise RuntimeError("Unknown size")
+
+                  total = sum(f.size for f in files)
+
+                  result["size_bytes"] = total
+
+                  if used + total > limit:
+                      result["status"] = "DISK_LIMIT"
+                      report.append(result)
+                      continue
+
+                  with tempfile.TemporaryDirectory() as work:
+                      work = Path(work)
+
+                      target = work / name
+
+                      snapshot_download(
+                          repo_id=model,
+                          revision=info.sha,
+                          token=False,
+                          local_dir=target,
+                          allow_patterns=[
+                              f.rfilename for f in files
+                          ]
+                      )
+
+                      cache = target / ".cache"
+                      if cache.exists():
+                          shutil.rmtree(cache)
+
+                      (target / "SOURCE.json").write_text(
+                          json.dumps({
+                              "repository": model,
+                              "revision": info.sha,
+                              "license": lic,
+                              "url":
+                                  "https://huggingface.co/"
+                                  + model
+                          }, indent=2)
+                      )
+
+                      archive = work / f"{name}.tar"
+
+                      run(
+                          "tar", "-cf", str(archive),
+                          "-C", str(work), name
+                      )
+
+                      run(
+                          "split", "-b", "1500M",
+                          "-d", "-a", "3",
+                          str(archive),
+                          str(archive) + ".part-"
+                      )
+
+                      model_assets = []
+
+                      for part in sorted(
+                          work.glob("*.part-*")
+                      ):
+                          with part.open("rb") as f:
+                              digest = hashlib.file_digest(
+                                  f, "sha256"
+                              ).hexdigest()
+
+                          run(
+                              "gh", "release", "upload",
+                              tag, str(part),
+                              "--repo", repo
+                          )
+
+                          model_assets.append({
+                              "file": part.name,
+                              "sha256": digest,
+                              "bytes": part.stat().st_size
+                          })
+
+                      assets.extend(model_assets)
+
+                  used += total
+                  result["status"] = "OK"
+
+              except Exception as e:
+                  result["error"] = str(e)
+                  print("FAILED:", str(e), flush=True)
+
+              report.append(result)
+
+          Path("REPORT.json").write_text(
+              json.dumps(report, indent=2)
+          )
+
+          Path("ASSETS.json").write_text(
+              json.dumps(assets, indent=2)
+          )
+
+          Path("SHA256SUMS").write_text(
+              "".join(
+                  f"{a['sha256']}  {a['file']}\n"
+                  for a in assets
+              )
+          )
+
+          run(
+              "gh", "release", "upload", tag,
+              "REPORT.json",
+              "ASSETS.json",
+              "SHA256SUMS",
+              "--repo", repo
+          )
+
+          print(json.dumps(report, indent=2))
+
+          print(
+              "SUCCESSFUL MODELS:",
+              sum(r["status"] == "OK" for r in report)
+          )
+
+          print("TOTAL GiB:", used / 1024**3)
+
+          if not assets:
+              raise RuntimeError("No models downloaded")
+
+          PY
+
+          gh release edit "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
+            --draft=false

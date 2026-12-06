@@ -1,0 +1,129 @@
+name: Pocket Farsi V2 Test
+
+on:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install
+        run: |
+          pip install torch==2.7.1 \
+            --index-url https://download.pytorch.org/whl/cpu
+          pip install \
+            "pocket-tts @ git+https://github.com/mallahyari/pocket-tts@main" \
+            transformers==4.57.1 soundfile
+
+      - name: Generate samples
+        run: |
+          mkdir -p samples
+
+          python -u - <<'PY'
+          import sys
+          import re
+          import time
+          import torch
+          import numpy as np
+          import soundfile as sf
+          from huggingface_hub import hf_hub_download
+          from transformers import AutoTokenizer, T5ForConditionalGeneration
+          from pocket_tts import TTSModel
+          from pathlib import Path
+
+          torch.set_num_threads(2)
+          torch.manual_seed(42)
+
+          repo = "mehdi-hf/pocket-tts-farsi-v2"
+          norm = hf_hub_download(repo, "normalize_fa.py")
+          sys.path.insert(0, str(Path(norm).parent))
+          from normalize_fa import normalize_for_model
+
+          g2p_repo = "mehdi-hf/Homo-GE2PE-Persian-HF"
+          tok = AutoTokenizer.from_pretrained(g2p_repo)
+          g2p = T5ForConditionalGeneration.from_pretrained(g2p_repo).eval()
+
+          model = TTSModel.load_model(
+              config=f"hf://{repo}/model.yaml",
+              temp=0.3
+          )
+
+          ref = hf_hub_download(
+              "mehdi-hf/pocket-tts-farsi",
+              "example_voice.wav"
+          )
+
+          state = model.get_state_for_audio_prompt(ref)
+          sr = model.sample_rate
+
+          table = str.maketrans({
+              "/":"a", "a":"A", "@":"?",
+              "$":"S", "c":"C"
+          })
+
+          texts = [
+              "سلام، وقتتون بخیر.",
+              "ببخشید، ممکنه اسمتون رو دوباره بفرمایید؟",
+              "بله، حتماً. یک لحظه صبر کنید تا بررسی کنم.",
+              "برای امروز وقت می‌خواید یا فردا؟",
+              "ممنون از تماستون. روز خوبی داشته باشید."
+          ]
+
+          for i, text in enumerate(texts, 1):
+              start = time.perf_counter()
+              pieces = []
+
+              for part in re.split(r"[.!؟]+", text):
+                  if not part.strip():
+                      continue
+
+                  clean = normalize_for_model(part)
+                  clean = clean.replace("؟","").replace("?","")
+                  enc = tok(
+                      [clean],
+                      add_special_tokens=False,
+                      return_tensors="pt"
+                  )
+
+                  with torch.inference_mode():
+                      ids = g2p.generate(
+                          **enc, num_beams=5,
+                          max_length=512,
+                          early_stopping=True
+                      )
+
+                  ph = tok.batch_decode(
+                      ids, skip_special_tokens=True
+                  )[0].strip().translate(table).replace("1","")
+
+                  print("PHONEMES:", ph)
+
+                  audio = model.generate_audio(
+                      state, ph,
+                      max_tokens=18,
+                      copy_state=True
+                  ).numpy().reshape(-1)
+
+                  if pieces:
+                      pieces.append(np.zeros(int(sr*0.25)))
+
+                  pieces.append(audio)
+
+              audio = np.concatenate(pieces)
+              sf.write(
+                  f"samples/pocket-v2-{i:02}.wav",
+                  audio, sr
+              )
+
+              print(i, "TIME:", time.perf_counter()-start)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pocket-v2-samples
+          path: samples/

@@ -1,0 +1,64 @@
+name: Download Gooya EXP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download and verify
+        run: |
+          pip install huggingface_hub
+
+          python - <<'PY'
+          import json
+          import hashlib
+          from pathlib import Path
+          from huggingface_hub import snapshot_download
+
+          root = Path("gooya-v2-exp")
+
+          snapshot_download(
+              repo_id="Reza2kn/Gooya-RizehPizeh-v2-exp",
+              revision="f68f12f",
+              local_dir=str(root),
+              ignore_patterns=["examples/*"]
+          )
+
+          manifest = json.loads(
+              (root/"SHA256SUMS.json").read_text()
+          )
+
+          for name, meta in manifest.items():
+              if name.startswith("examples/"):
+                  continue
+              p = root/name
+              assert p.is_file(), name
+              assert p.stat().st_size == meta["bytes"], name
+              assert hashlib.sha256(
+                  p.read_bytes()
+              ).hexdigest() == meta["sha256"], name
+              print("OK:", name)
+
+          print("ALL MODEL CHECKSUMS OK")
+          PY
+
+          tar --exclude=.cache -czf \
+            gooya-v2-exp.tar.gz gooya-v2-exp
+
+          sha256sum gooya-v2-exp.tar.gz > SHA256SUMS
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create gooya-exp-v1 \
+            gooya-v2-exp.tar.gz SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Gooya RizehPizeh v2 EXP" \
+            --notes "Verified Apache-2.0 model. Includes original licenses."
